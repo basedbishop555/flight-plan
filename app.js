@@ -1484,7 +1484,6 @@ async function swScan() {
     const val = n => (SW.byNet[n.chainId] || []).filter(r => r.sell).reduce((t, r) => t + r.usd, 0);
     const keep = SW.cid && SW.byNet[SW.cid] ? SN.byId(SW.cid) : has.slice().sort((x, y) => val(y) - val(x))[0];
     if (!keep) { SW.rows = []; SW.plan = null; SW.cid = null; renderSweep(`Nothing to sweep on any of the ${SN.NETS.length} Aero networks. Claim in the Aero app first, then re-scan.`); log("No sellable tokens found on any network.", "warn"); return; }
-    if ($("keepAero").checked && K) for (const rows of Object.values(SW.byNet)) for (const r of rows) if (r.address.toLowerCase() === K.C.AERO && r.sell) { r.sell = false; r.note = "kept to compound"; }
     if (has.length > 1) log(`Rewards found on ${has.length} networks: ${has.map(n => `${n.name} $${fmt(val(n), 2)}`).join(" · ")}. Each sweeps on its own.`);
     swPick(keep.chainId);
   } finally { SW.busy = false; if ($("swk").textContent === "scanning…") $("swk").textContent = ""; }
@@ -1780,7 +1779,6 @@ $("btnScan").addEventListener("click", () => { try { localStorage.setItem(EXTRA_
 function intoUi() {
   if (!$("intoSeg")) return;                    // a cached page from before the picker: sweeps to USDC as it always did
   $("intoSeg").querySelectorAll("button").forEach(b => { const on = b.dataset.t === SW.into; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-  const aero = SW.into === "aero"; $("keepAero").disabled = aero; $("keepAero").parentElement.style.opacity = aero ? 0.45 : 1;   // AERO is never sold when it is what the sweep buys
   $("swTitle").textContent = "Sweep rewards to " + INTO_NAME[SW.into];
 }
 if (!$("intoSeg")) SW.into = "stable";
@@ -1791,8 +1789,6 @@ if (!$("intoSeg")) SW.into = "stable";
   if (viewer()) swScan().catch(e => log("Scan failed: " + e.message, "bad"));
 }));
 intoUi();
-try { $("keepAero").checked = store.get("keepAero") === "1"; } catch (e) {}
-$("keepAero").addEventListener("change", () => { store.set("keepAero", $("keepAero").checked ? "1" : "0"); if (viewer()) swScan().catch(e => log("Scan failed: " + e.message, "bad")); });
 $("btnDry").addEventListener("click", () => swDry().catch(e => log("Dry run failed: " + e.message, "bad")));
 $("btnSend").addEventListener("click", () => swSend().catch(e => log("Sweep failed: " + e.message, "bad")));
 $("sweep").addEventListener("toggle", () => { if ($("sweep").open && viewer() && !SW.rows.length && !SW.busy) swScan().catch(e => log("Scan failed: " + e.message, "bad")); });

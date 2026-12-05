@@ -47,6 +47,9 @@
     if (aero) n.targets.aero = { key: "aero", sym: "AERO", address: E.getAddress(aero), decimals: 18, ref: 10n * 10n ** 18n };
     if (n.weth && (n.weth_sym || "WETH") === "WETH") n.targets.eth = { key: "eth", sym: "WETH", address: E.getAddress(n.weth), decimals: 18, ref: 10n ** 16n };
     if (n.btc) n.targets.btc = { key: "btc", sym: n.btc_sym || "BTC", address: E.getAddress(n.btc), decimals: null, ref: null };
+    // Never swept (12/5/2026): AERO, WETH and the network's wrapped BTC are holdings, not rewards to sell. The scan
+    // leaves them out entirely, whatever the sweep pays out.
+    n.hold = new Set(["aero", "eth", "btc"].filter(k => n.targets[k]).map(k => n.targets[k].address.toLowerCase()));
   }
   const TARGET_KEYS = ["stable", "aero", "eth", "btc"], POOR_PCT = 3;
   /** The token a sweep "into `key`" pays out on `net`, or the network's stable (fellBack) when it has no such token. */
@@ -187,7 +190,7 @@
     const list = [...net.tokens, ...(o.extra || []).map(a => ({ sym: null, address: a, decimals: null })), ...(o.discovered || [])];
     if (!toStable) list.unshift({ sym: net.stable, address: net.stableAddr, decimals: 6 });
     for (const t of list) {
-      const k = t.address.toLowerCase(); if (k === tk || seen.has(k)) continue; seen.add(k); toks.push(t);
+      const k = t.address.toLowerCase(); if (k === tk || net.hold.has(k) || seen.has(k)) continue; seen.add(k); toks.push(t);
     }
     const outNum = x => Number(x) / 10 ** T.decimals;
     const bal = await multicall(net, toks.flatMap(t => [

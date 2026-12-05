@@ -59,6 +59,7 @@ function calls(net, T, sel, owner) {
       const rows = sc.rows.filter(r => r.best);
       if (!rows.length) { console.log(`      ${tag}: nothing to sweep in this wallet`); continue; }
       ok(!rows.some(r => r.address.toLowerCase() === T.address.toLowerCase()), `${tag}: the payout token is never sold`);
+      ok(!rows.some(r => net.hold.has(r.address.toLowerCase())), `${tag}: AERO, WETH and wrapped BTC are never listed`);
       const stableRow = rows.find(r => r.address.toLowerCase() === net.stableAddr.toLowerCase());
       if (key !== "stable" && stableRow) ok(stableRow.own && !stableRow.sell, `${tag}: the wallet's own ${net.stable} is listed but unticked`);
       const ends = await Promise.all(rows.map(r => routeEnds(net, r, T)));
