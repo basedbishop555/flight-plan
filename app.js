@@ -246,6 +246,36 @@ function loadDial() {
 function clamp(x, lo, hi, dflt) { x = Number(x); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : dflt; }
 function matchPreset(v) { if (v.src) return v.src; for (const [k, q] of Object.entries(PRESETS)) if (!q.src && q.n === v.n && Math.abs(q.memory - v.memory) < 1e-9 && q.trust === v.trust && Math.abs(q.caution - v.caution) < 1e-9 && Math.abs(q.streams - v.streams) < 1e-9) return k; return "custom"; }
 function setDial(v) { S.dial = { ...v, preset: matchPreset(v) }; store.set("dial", JSON.stringify(S.dial)); replan(); render(); }
+/* Turning a dial (12/12/2026, "jerky, the whole app moves"): a turn fires many input events, and each one re-planned
+   and redrew all nine cards, while the pills above the dials (crowded, fading, notes) wrapped on and off and pushed
+   the dials up and down under the finger. Now: at most one re-plan per frame; while a finger is on a dial only the
+   hero and the split redraw (the rest once, on release); the hero and the split can grow but not shrink during the
+   turn, and any shift above the dials is scrolled back, so the dials stay put. */
+const DRAG = { on: false, v: null, raf: 0 };
+function queueDial(v) {
+  if (!DRAG.on) return setDial(v);                      // keyboard / programmatic: as before
+  DRAG.v = v;
+  if (!DRAG.raf) DRAG.raf = requestAnimationFrame(() => { DRAG.raf = 0; const w = DRAG.v; DRAG.v = null; if (w) turnTo(w); });
+}
+function holdStill(fn) {                                // run fn, then scroll back whatever it moved the dials by
+  const d = $("dial"), y0 = d ? d.getBoundingClientRect().top : 0;
+  fn();
+  const y1 = d && d.isConnected ? d.getBoundingClientRect().top : y0;
+  if (Math.abs(y1 - y0) >= 0.5) window.scrollBy(0, y1 - y0);
+}
+function growOnly(el) { if (el) el.style.minHeight = Math.max(parseFloat(el.style.minHeight) || 0, el.getBoundingClientRect().height) + "px"; }
+function turnTo(v) {
+  S.dial = { ...v, preset: matchPreset(v) }; replan();
+  holdStill(() => { renderHero(); renderPlan(); growOnly($("hero")); growOnly($("legs")); });
+}
+function dragStart() { DRAG.on = true; growOnly($("hero")); growOnly($("legs")); }
+function dragEnd() {
+  if (!DRAG.on) return;
+  if (DRAG.raf) { cancelAnimationFrame(DRAG.raf); DRAG.raf = 0; if (DRAG.v) turnTo(DRAG.v); DRAG.v = null; }
+  DRAG.on = false;
+  store.set("dial", JSON.stringify(S.dial));
+  holdStill(() => { for (const id of ["hero", "legs"]) { const e = $(id); if (e) e.style.minHeight = ""; } render(); });
+}
 const dialOpts = () => ({ n: S.dial.n || null, memory: S.dial.memory, trust: S.dial.trust, caution: S.dial.caution, streams: S.dial.streams, baseOnly: !!S.dial.baseOnly });
 const perLock = () => (S.dial.n === 1 && S.locks.length > 1) || (S.dial.src === "cypher" && S.locks.length > 0);   // Cypher's advice is per lock
 /* Backtest calibration (data/backtest.json, 11/5/2026). Replayed on past scans, forecasts barely predicted payouts, so
@@ -674,7 +704,7 @@ function arc(a0, a1) {
 }
 function drawKnob(k) {
   const [, , lo, hi] = KNOBS.find(x => x[0] === k), inp = $("d-" + k), el = $("k-" + k);
-  const v = Number(inp.value), f = (v - lo) / (hi - lo), a = -135 + 270 * f;
+  const v = Number(inp.value), a = el._live != null ? el._live : -135 + 270 * (v - lo) / (hi - lo), f = (a + 135) / 270;
   el.querySelector(".kt").setAttribute("d", arc(-135, 135));
   el.querySelector(".kv").setAttribute("d", f > 0.004 ? arc(-135, a) : "");
   const dot = el.querySelector(".kp"); dot.setAttribute("cx", (31 + 25 * Math.sin(a * Math.PI / 180)).toFixed(2)); dot.setAttribute("cy", (31 - 25 * Math.cos(a * Math.PI / 180)).toFixed(2));
@@ -695,16 +725,22 @@ function wireKnobs() {
     // degree arc. Relative, so a press never jumps the value; it never wraps across the gap at the bottom, and points within 6px of the centre are ignored (the angle is meaningless there).
     let a0 = null, acc = 0;
     const ang = e => { const r = el.getBoundingClientRect(), x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2); return Math.hypot(x, y) < 6 ? null : Math.atan2(x, -y) * 180 / Math.PI; };
-    el.addEventListener("pointerdown", e => { e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); a0 = ang(e); acc = -135 + 270 * (Number(inp.value) - lo) / (hi - lo); el.classList.add("turning"); });
+    el.addEventListener("pointerdown", e => { e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); a0 = ang(e); acc = -135 + 270 * (Number(inp.value) - lo) / (hi - lo); el.classList.add("turning"); dragStart(); });
     el.addEventListener("pointermove", e => {
       if (!el.classList.contains("turning")) return; e.preventDefault();
       const a = ang(e); if (a == null) return; if (a0 == null) { a0 = a; return; }
       let d = a - a0; if (d > 180) d -= 360; else if (d < -180) d += 360; a0 = a;
       // acc tracks the finger up to the bottom of the gap (+-180), so after an overshoot the dot waits at the end
       // until the finger comes back to it; the value itself stops at each end of the arc
-      acc = Math.max(-180, Math.min(180, acc + d)); set(lo + (Math.max(-135, Math.min(135, acc)) + 135) / 270 * (hi - lo));
+      acc = Math.max(-180, Math.min(180, acc + d)); el._live = Math.max(-135, Math.min(135, acc)); set(lo + (el._live + 135) / 270 * (hi - lo)); drawKnob(k);
     });
-    const up = e => { if (!el.classList.contains("turning")) return; el.classList.remove("turning"); a0 = null; try { el.releasePointerCapture(e.pointerId); } catch (er) {} };
+    // on release the dot eases from the finger's angle onto the snapped value (120ms) instead of jumping there
+    const up = e => {
+      if (!el.classList.contains("turning")) return; el.classList.remove("turning"); a0 = null; try { el.releasePointerCapture(e.pointerId); } catch (er) {}
+      const from = el._live, to = -135 + 270 * (Number(inp.value) - lo) / (hi - lo), t0 = performance.now();
+      const ease = () => { const t = Math.min(1, (performance.now() - t0) / 120); el._live = t < 1 && from != null ? from + (to - from) * (1 - (1 - t) * (1 - t)) : null; drawKnob(k); if (el._live != null) requestAnimationFrame(ease); };
+      ease(); dragEnd();
+    };
     el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
     el.addEventListener("keydown", e => {
       const d = { ArrowUp: st, ArrowRight: st, ArrowDown: -st, ArrowLeft: -st, PageUp: st * 2, PageDown: -st * 2 }[e.key];
@@ -729,7 +765,7 @@ function renderPlan() {
   if (!$("dial")) {
     el.innerHTML = `<h2>Your split <span id="planHead"></span></h2><div class="body"><div id="dial">${dialHtml()}</div><div id="legs"></div></div>`;
     document.querySelectorAll("#presets button").forEach(b => b.addEventListener("click", () => { if (b.dataset.preset !== "custom") setDial({ ...PRESETS[b.dataset.preset], baseOnly: !!S.dial.baseOnly }); }));
-    for (const id of ["d-n", "d-memory", "d-caution", "d-streams"]) $(id).addEventListener("input", () => setDial({ ...readSliders(), src: id === "d-n" && S.dial.src === "jpn" ? "jpn" : null }));
+    for (const id of ["d-n", "d-memory", "d-caution", "d-streams"]) $(id).addEventListener("input", () => queueDial({ ...readSliders(), src: id === "d-n" && S.dial.src === "jpn" ? "jpn" : null }));
     wireKnobs();
     $("d-trust").addEventListener("change", () => setDial(readSliders()));
     $("d-base").addEventListener("change", () => setDial({ ...readSliders(), src: S.dial.src || null }));
