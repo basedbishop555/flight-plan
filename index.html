@@ -198,6 +198,7 @@ h3.sub{font-size:11.5px;letter-spacing:.8px;text-transform:uppercase;color:var(-
 <p class="hint">Paste any address to look (read-only). Connect a wallet to sign allocations, claims and sweeps for what it owns: dry-run first, never an approval on your sAERO lock. <a href="#" id="safelink">What it signs</a></p>
 
 <div class="banner warn hidden" id="crowdwarn" style="margin:0 0 12px"></div>
+<div class="banner bad hidden" id="teamtop" style="margin:0 0 12px"></div>
 <section class="card glow hero" id="hero"></section>
 <section class="card" id="plan"></section>
 <section class="card" id="locks"></section>
@@ -205,6 +206,7 @@ h3.sub{font-size:11.5px;letter-spacing:.8px;text-transform:uppercase;color:var(-
 <details class="card" id="cycle">
   <summary><b>Claim rewards and compound</b><span id="clk">paste or connect to check</span></summary>
   <div class="body">
+    <div id="fcOut"></div>
     <div id="clOut"></div>
     <div class="sign" id="clSign" style="display:none"><button type="button" id="clDry">Dry run</button><button type="button" id="clSend" class="gbtn ggreen" disabled>Claim</button></div>
     <div id="clRes"></div>

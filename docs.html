@@ -61,7 +61,7 @@ h3{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--mut);m
   <span class="sp"></span><a class="back" href="./">← Back to the app</a>
 </header>
 <p class="lede">Flight Plan is an unofficial, open-source helper for sAERO allocators on Aero. It reads the chain, suggests a split sized to your locks, shows how you rank, rehearses every signature for free, and (when you connect the wallet that owns the locks) signs one allocation per lock and one sweep of your rewards into USDC, AERO, ETH or BTC. Nothing you enter reaches a server: the page is static files plus public chain reads.</p>
-<nav class="toc"><a href="#use">How to use it</a><a href="#window">Windows</a><a href="#plan">How the split is made</a><a href="#pools">How many pools</a><a href="#dial">The strategy dial</a><a href="#stay">Move or stay</a><a href="#yours">Why yours differs</a><a href="#rank">Rank</a><a href="#history">By week, by day</a><a href="#earn">Earnings</a><a href="#sweep">Sweep</a><a href="#crowd">The crowd chart</a><a href="#drained">Drained pools</a><a href="#wins">What actually wins</a><a href="#safe">What it signs and never signs</a><a href="#blind">Never sign blind</a><a href="#hardware">Hardware wallets</a><a href="#anchors">Addresses</a><a href="#networks">Other networks</a><a href="#fail">When something fails</a><a href="#data">Data</a><a href="#tip">Tips</a></nav>
+<nav class="toc"><a href="#use">How to use it</a><a href="#window">Windows</a><a href="#plan">How the split is made</a><a href="#pools">How many pools</a><a href="#dial">The strategy dial</a><a href="#stay">Move or stay</a><a href="#yours">Why yours differs</a><a href="#rank">Rank</a><a href="#history">By week, by day</a><a href="#earn">Earnings</a><a href="#sweep">Sweep</a><a href="#crowd">The crowd chart</a><a href="#drained">Drained pools</a><a href="#team">The team check</a><a href="#forecast">Forecast vs earned</a><a href="#wins">What actually wins</a><a href="#safe">What it signs and never signs</a><a href="#blind">Never sign blind</a><a href="#hardware">Hardware wallets</a><a href="#anchors">Addresses</a><a href="#networks">Other networks</a><a href="#fail">When something fails</a><a href="#data">Data</a><a href="#tip">Tips</a></nav>
 
 <section class="grp" id="use"><h2>How to use it</h2><div class="body">
   <ol>
@@ -218,6 +218,32 @@ h3{font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--mut);m
   <p>Sometimes a pool loses most of its allocation in an hour, for example when the Aero team's own locks pull out (on Dec 14, 2026 USDC/HOODc went from 11.29M to 0.15M sAERO in about 15 minutes). Priced at its near-empty size, one 10% slice in that pool forecast a 469% APR and more than doubled the window's estimate. Priced at its old size, the planner would skip a real chance, because drained pools usually stay fairly empty for a while.</p>
   <p><b>The rule.</b> A pool now under half its highest size of the last 24 hours (when that high was at least 250k sAERO) is priced at <b>now + K x (24-hour high - now)</b>. K is the share of a drain that came back, averaged over the next 47 hours, measured on every drain in our own scan history and refit every hour. On Dec 14 it was about 20%: most drained pools stay mostly empty for the next two days. The same rule applies on every network, to the live pool sizes read when you look a wallet up, and to the hourly scan.</p>
   <p>A drained pool is tagged <b>drained</b> and its details show the size 24 hours ago, now, and the size it was priced at. If it stays that empty you earn more than shown; if the crowd piles in, less.</p>
+</div></section>
+
+<section class="grp" id="team"><h2>The team check</h2><div class="body">
+  <p>The Aero team holds about half of all sAERO in a handful of large locks. When those locks move, pool sizes change for everyone, and a forecast made in the middle of a move is wrong. On Dec 14, 2026 the team emptied every one of its locks between 12:58 and 2:06pm ET and came back through new lock numbers between 3:38 and 3:53pm. For about two hours the pools it had left looked nearly empty and paid huge rates on paper. Then they refilled completely. Anyone who allocated in that gap kept the refilled pools for the whole 47 hours.</p>
+  <p><b>What the page reads.</b> The scanner finds the team's locks by who controls them: each one is held by its own small contract, and that contract is owned by the team's Safe. So a new lock number is picked up within the hour, with no list to keep up by hand. Before every plan, every 2 minutes while the page is open, and again right before every signature, the page reads those locks from the chain: how much they hold, how much of it is allocated, and when each one last moved.</p>
+  <ul>
+    <li><b>Red, mid-move:</b> 5% or more of the team's stake is unallocated, or Base's pools together hold 8% or more below their 24-hour high. Allocate is held.</li>
+    <li><b>Red, just moved:</b> the team allocated in the last 30 minutes. Its moves usually come in batches about 15 minutes apart. Allocate is held.</li>
+    <li><b>Amber, free to move:</b> the team is fully placed, but at least one of its big locks is past its 47-hour cooldown and could move at any time.</li>
+    <li><b>Green, settled:</b> fully placed, and none of its big locks can move yet. The note says when the first one can. Right after a team move is the safest time to allocate, because the team is then locked in for most of your window.</li>
+  </ul>
+  <p><b>The hold.</b> While the check reads red the Allocate buttons are off and a signature is refused. Tick "Allocate anyway" beside the check to override it; the choice is yours and it is noted in the activity log. If the team's locks can't be read at all, the page says so and does not block you.</p>
+  <p><b>Pricing during a move.</b> For each pool, the scanner remembers how much the team had in it the last time the team was fully placed. While the team is mid-move, a pool it is out of is priced at <b>its size now + the team's missing stake</b>, as if the team comes back in full. That is what happened on Dec 14. This runs ahead of the <a href="#drained">drained pools</a> rule, which still covers everyone else's drains. A pool priced this way is tagged <b>team mid-move</b>.</p>
+</div></section>
+
+<section class="grp" id="forecast"><h2>Forecast vs earned</h2><div class="body">
+  <p>When you sign an allocation here, the page saves what it was forecasting for that lock at that moment: the dollars over 47 hours, the low to high range, the APR, the setting, and the pools. It is kept in this browser only. Nothing is sent anywhere.</p>
+  <p>Open <b>Claim rewards and compound</b> to see it again beside what the lock has actually earned:</p>
+  <ul>
+    <li><b>Forecast · 47h:</b> the saved dollars and APR.</li>
+    <li><b>Earned so far:</b> what the scanner's last hourly read saw waiting for the lock, on every network. This assumes you claimed when you allocated, so the amount waiting is this window's earnings.</li>
+    <li><b>Pace · 47h:</b> earned so far scaled to 47 hours, and the same thing as an APR, so it compares with the forecast however long the window has run. It shows once the window is 6 hours old.</li>
+    <li><b>vs forecast:</b> the pace against the forecast, in percent.</li>
+  </ul>
+  <p>A claim made here, a claim made in another app (the waiting amount drops), or a new allocation closes the window and moves it to <b>Past windows on this device</b>, so over time you see how each forecast held up.</p>
+  <p><b>Rebuilt forecasts.</b> If the lock was allocated from another device or another app, this browser has nothing saved. The page then rebuilds the forecast from the scanner's hourly pool forecast for the hour the lock allocated and marks it "rebuilt". It covers Base pools and uses the default calibration, so it can differ from the number that was on screen. An allocation made in red (with "Allocate anyway") is marked "team mid-move".</p>
 </div></section>
 
 <section class="grp" id="wins"><h2>What actually wins</h2><div class="body">

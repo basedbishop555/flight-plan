@@ -129,9 +129,17 @@ function checkPlanData(d) {
     if (g.chain != null && !CHAINS_OK.has(g.chain)) bad("network " + String(g.chain).slice(0, 20));
     if (typeof g.name !== "string" || g.name.length > 120 || !num(g.alloc) || g.alloc < 0) bad("gauge fields");
     if (g.hi24 != null && !(num(g.hi24) && g.hi24 >= 0)) bad("gauge 24h high");
+    for (const k of ["tm", "miss"]) if (g[k] != null && !(num(g[k]) && g[k] >= 0)) bad("gauge team " + k);
     if (g.gauge) { const k = (g.chain || "base") + ":" + g.gauge.toLowerCase(); if (seen.has(k)) bad("a pool listed twice"); seen.add(k); }
   }
   for (const rows of d.rows) { if (!Array.isArray(rows)) bad("rows"); for (const r of rows) if (!Array.isArray(r) || !(r[0] >= 0 && r[0] < d.gauges.length) || !num(r[1]) || !num(r[2])) bad("row"); }
+  if (d.team != null) {
+    const T = d.team;
+    if (typeof T !== "object" || !Array.isArray(T.ids) || T.ids.length > 64 || !T.ids.every(i => Number.isInteger(i) && i > 0)) bad("team ids");
+    for (const k of ["stake", "alloc", "out", "last_move", "base_tot", "base_hi24", "MOVING", "QUIET", "DROP"]) if (T[k] != null && !(num(T[k]) && T[k] >= 0)) bad("team." + k);
+    if (T.clocks != null && !(Array.isArray(T.clocks) && T.clocks.every(c => Array.isArray(c) && num(c[0]) && num(c[1])))) bad("team clocks");
+    if (T.moves != null && !(Array.isArray(T.moves) && T.moves.length <= 40 && T.moves.every(c => Array.isArray(c) && num(c[0]) && (c[1] == null || num(c[1]))))) bad("team moves");
+  }
   const X = d.ext || {};
   if (X.jpn) for (const r of X.jpn.rows || []) if (!ADDR_RE.test(r[0]) || (r[7] != null && !CHAINS_OK.has(r[7]))) bad("JPN row");
   if (X.cypher) for (const rs of Object.values(X.cypher.ladder || {})) for (const r of rs) if (!ADDR_RE.test(r[0]) || !num(r[1])) bad("Cypher row");
@@ -217,6 +225,9 @@ async function readLive() {
   const sup = await multicall(rewards.map(a => ({ target: a || C.MC3, callData: I.ts.encodeFunctionData("totalSupply", []) })));
   const live = {};
   gs.forEach((g, i) => { const v = rewards[i] ? dec(I.ts, "totalSupply", sup[i]) : null; if (v) live[g.gauge.toLowerCase()] = Number(ethers.formatUnits(v[0], 18)); });
+  // Base as a whole, for the team check: what these pools hold now vs what the same pools held at the scan
+  S.liveTot = 0; S.liveScan = 0;
+  for (const g of gs) if ((!g.chain || g.chain === "base") && live[g.gauge.toLowerCase()] != null) { S.liveTot += live[g.gauge.toLowerCase()]; S.liveScan += g.alloc; }
   for (const L of S.locks) for (const [g, v] of Object.entries(L.current)) if (live[g] != null) live[g] = Math.max(1, live[g] - Number(ethers.formatUnits(v, 18)));
   log(`Live pool sizes read for ${Object.keys(live).length} pools.`);
   return live;
@@ -673,7 +684,7 @@ function poolRow(l) {
   const r = l.row, col = typeColor(r.type);
   const nc = l.cost != null ? l.cost : r.cost, where = r.chain && r.chain !== "base" ? `${r.chain_name}${nc ? ` · after ${money(nc)} network costs` : ""}` : "";
   const jr = jpnRank(r.gauge);
-  const tags = [where, TYPE_NAME[r.type] || r.type, jr ? "JPN #" + jr : "", l.ext && !l.ext.priced ? "not priced by our model" : "", r.fee_led ? "fee-led" : "", r.rank48 && r.rank48 <= 5 ? "crowded" : "", r.fading ? "fading" : "", r.drained ? "drained" : "", l.small ? "small pool" : ""].filter(Boolean).join(" · ");
+  const tags = [where, TYPE_NAME[r.type] || r.type, jr ? "JPN #" + jr : "", l.ext && !l.ext.priced ? "not priced by our model" : "", r.fee_led ? "fee-led" : "", r.rank48 && r.rank48 <= 5 ? "crowded" : "", r.fading ? "fading" : "", r.teamBack ? "team mid-move" : r.drained ? "drained" : "", l.small ? "small pool" : ""].filter(Boolean).join(" · ");
   const apr = l.aero && S.D.px ? l.expect_usd / (l.aero * S.D.px) * (365 * 24 / 47) * 100 : null;
   const st = (r.streams || [])[0];
   return `<details class="pool"><summary><span class="pdot" style="--c:${col}"></span><span class="pname">${esc(r.name)}<small>${esc(tags)}</small><span class="pbar"><i style="--c:${col};width:${Math.min(100, l.pct * 4)}%"></i></span></span><span class="ppct num">${l.pct}<small>%</small><em>${fmtA(l.aero)} AERO</em></span><span class="chev">▶</span></summary>
@@ -683,7 +694,7 @@ function poolRow(l) {
       <div class="tile"><div class="k">Fees · day</div><div class="v num">${money(r.fee_day)} <small>to allocators</small></div></div>
       <div class="tile"><div class="k">Incentives · 47h</div><div class="v num">${money(r.inc_w)}${st ? ` <small>${esc(st.tok)} to ${esc(fmtTs(st.end))}</small>` : ""}</div></div>
       <div class="tile"><div class="k">Allocated to it ${r.chain && r.chain !== "base" ? (r.age_h != null ? r.age_h + "h ago" : "at the scan") : "now"}</div><div class="v num">${(r.allocNow != null ? r.allocNow : r.alloc) ? ((r.allocNow != null ? r.allocNow : r.alloc) / 1e6).toFixed(2) + "M" : "-"} <small>${l.slice != null ? `you'd be ${(l.slice * 100).toFixed(1)}%` : "not on this hour's scan"}</small></div></div>
-    </div>${r.drained ? `<div class="banner warn small" style="margin:8px 0 0"><b>Drained:</b> it held ${(r.hi24 / 1e6).toFixed(2)}M in the last 24 hours and ${(r.allocNow / 1e6).toFixed(2)}M now. It's priced at ${(r.alloc / 1e6).toFixed(2)}M, as if ${Math.round((S.D.consts.REFILL_K || 0) * 100)}% of what left comes back over the window (what past drains did). If it stays this empty you'd earn more; if the crowd piles in, less. <a href="docs.html#drained">How</a></div>` : ""}
+    </div>${r.teamBack ? `<div class="banner bad small" style="margin:8px 0 0"><b>The Aero team is mid-move:</b> it has ${(r.teamBack / 1e6).toFixed(2)}M sAERO out of this pool and not placed yet. The pool holds ${(r.allocNow / 1e6).toFixed(2)}M now and is priced at ${(r.alloc / 1e6).toFixed(2)}M, as if the team comes back in full. <a href="docs.html#team">How</a></div>` : r.drained ? `<div class="banner warn small" style="margin:8px 0 0"><b>Drained:</b> it held ${(r.hi24 / 1e6).toFixed(2)}M in the last 24 hours and ${(r.allocNow / 1e6).toFixed(2)}M now. It's priced at ${(r.alloc / 1e6).toFixed(2)}M, as if ${Math.round((S.D.consts.REFILL_K || 0) * 100)}% of what left comes back over the window (what past drains did). If it stays this empty you'd earn more; if the crowd piles in, less. <a href="docs.html#drained">How</a></div>` : ""}
     <div class="addr">pool <code data-copy="${esc(r.pool)}">${esc(r.pool)}</code></div>
     <div class="addr">gauge <code data-copy="${esc(r.gauge)}">${esc(r.gauge)}</code></div></div></details>`;
 }
@@ -815,15 +826,16 @@ function renderLocks() {
   if (!S.locks.length) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
   const now = Date.now() / 1000;
-  el.innerHTML = `<h2>Locks <span>${S.locks.length}${S.total > LOCK_MAX ? ` of ${S.total}` : ""} · ${fmtA(totalAero())} AERO</span></h2><div class="body">` + (S.total > LOCK_MAX ? `<div class="banner warn small">This wallet holds ${S.total} locks; the first ${LOCK_MAX} are shown and counted. The rest are not in the split, the rank or the earnings.</div>` : "") + S.locks.map(L => {
+  el.innerHTML = `<h2>Locks <span>${S.locks.length}${S.total > LOCK_MAX ? ` of ${S.total}` : ""} · ${fmtA(totalAero())} AERO</span></h2><div class="body">` + teamFlag() + (S.total > LOCK_MAX ? `<div class="banner warn small">This wallet holds ${S.total} locks; the first ${LOCK_MAX} are shown and counted. The rest are not in the split, the rank or the earnings.</div>` : "") + S.locks.map(L => {
     const open = L.next ? L.next <= now : true, mine = owns(L);
     const net = L.booked === 0n && L.elsewhere.length ? ` · <span class="warn">allocated on ${esc(L.elsewhere.map(c => NET[c] || "chain " + c).join(" + "))}</span>` : "";
     const who = S.account ? (mine ? ` · <span class="ok">yours</span>` : ` · <span class="mut2">not the connected wallet</span>`) : "";
     const planOk = planFor(L) && planFor(L).placed === 100;
-    const btns = L.sent ? "" : `<button class="sm" data-dry="${L.id}" ${planOk ? "" : "disabled"}>Dry run</button>` + (mine ? `<button class="sm gbtn gviolet" data-send="${L.id}" ${canSend(L) ? "" : "disabled"}>Allocate</button>` : "");
+    const btns = L.sent ? "" : `<button class="sm" data-dry="${L.id}" ${planOk ? "" : "disabled"}>Dry run</button>` + (mine ? `<button class="sm gbtn gviolet" data-send="${L.id}" ${canSend(L) && !teamHold() ? "" : "disabled"}>Allocate</button>` : "");
     return `<div class="lock"><div class="lhead">${ring(L)}<div class="linfo"><div class="lid">#${L.id}</div><div class="lmeta num">${fmtA(lockAero(L))} AERO · ${open ? `<span class="ok">open</span>` : "opens " + esc(fmtTs(L.next))}${net}${who}</div></div>
       <div class="lbtns">${btns}</div></div><div class="small">${L.status || ""}</div></div>`;
   }).join("") + `${S.account ? "" : `<p class="small mut2" style="margin:8px 0 0">Paste-only is read-only. Connect the wallet that owns these locks to sign here.</p>`}</div>`;
+  const ack = el.querySelector("#teamAck"); if (ack) ack.addEventListener("change", () => { TEAM.ack = ack.checked; if (TEAM.ack) log("Team check overridden: allocating while the Aero team is mid-move.", "warn"); renderLocks(); });
   el.querySelectorAll("[data-dry]").forEach(b => b.addEventListener("click", () => dryRun(S.locks.find(L => L.id === Number(b.dataset.dry)))));
   el.querySelectorAll("[data-send]").forEach(b => b.addEventListener("click", () => send(S.locks.find(L => L.id === Number(b.dataset.send)))));
   el.querySelectorAll("[data-copy]").forEach(c => c.addEventListener("click", () => copy(c.dataset.copy)));
@@ -1118,7 +1130,185 @@ function renderCrowd() {
   const pins = S.locks.filter(L => L.next && L.next > now - 72 * 3600 && L.next < now + 72 * 3600).map(L => ({ t: L.next, label: "#" + L.id }));
   try { window.CrowdChart.render(el, S.CR, pins); } catch (e) { el.innerHTML = `<h2>When the crowd moves</h2><div class="body small mut2">Chart failed: ${esc(e.message)}</div>`; }
 }
-function render() { renderPill(); renderHero(); renderPlan(); renderLocks(); renderRank(); renderEarn(); renderWins(); renderTested(); renderCrowd(); }
+function render() { renderPill(); renderHero(); renderPlan(); renderLocks(); renderRank(); renderEarn(); renderWins(); renderTested(); renderCrowd(); renderTeamTop(); fcRender(); }
+
+/* ---------- the Aero team check (12/14/2026). The team holds about half of all sAERO in a handful of locks. That day it
+   emptied all of them and came back two hours later through new lock numbers; anyone who allocated in between saw
+   pools that looked empty, a forecast two to three times too high, and got the refilled pools for the whole window.
+   So before every plan and again right before every signature the page reads the team's locks from the chain
+   (plan.json "team".ids, found by the scanner as every lock whose owner contract belongs to the team's Safe):
+     red    "moving"      5%+ of its stake is unallocated, or Base's pools hold 8%+ less than their 24h high
+     red    "just_moved"  it allocated in the last 30 minutes (its batches land about 15 minutes apart)
+     amber  "free"        a big lock of its can move at any time
+     green  "cooling"     none of its big locks can move yet
+   Red disables Allocate until "Allocate anyway" is ticked, and send() / sendX() refuse without it. While it is mid-move
+   each Base pool the team is out of gets g.miss = (its stake there when last placed) - (its stake there now), which
+   planner.js prices as back in the pool. A failed read never blocks: it shows amber and says so. ---------- */
+const TEAM = { st: null, at: 0, busy: null, ack: false, err: null };
+const teamRed = () => !!(TEAM.st && (TEAM.st.state === "moving" || TEAM.st.state === "just_moved"));
+const teamHold = () => teamRed() && !TEAM.ack;
+const n18 = v => Number(ethers.formatUnits(v, 18));
+const mAero = x => x >= 1e6 ? (x / 1e6).toFixed(x >= 1e7 ? 0 : 1) + "M" : fmtA(x);
+const dayClock = t => new Date(t * 1000).toLocaleDateString([], { weekday: "short", timeZone: ET }) + " " + clock(t);
+async function teamRead(quiet) {
+  const T = S.D && S.D.team;
+  if (!T || !Array.isArray(T.ids) || !T.ids.length) return null;
+  if (TEAM.busy) return TEAM.busy;
+  TEAM.busy = (async () => {
+    try {
+      const cool = S.cool, ls = await readLocks(T.ids); if (cool) S.cool = cool;
+      const q = [], qn = [];
+      for (const L of ls) for (const c of L.elsewhere) q.push({ target: C.VOTER, callData: I.voter.encodeFunctionData("allocationChainAmounts", [L.id, c]) });
+      const r = q.length ? await multicall(q) : [];
+      let stake = 0, alloc = 0, last = T.last_move || 0; const cur = {}, clocks = [];
+      for (const L of ls) {
+        const a = n18(L.staked); stake += a; alloc += n18(L.booked);
+        if (L.la && L.la > last) last = L.la;
+        if (L.la && a >= 1e6) clocks.push([L.la + (S.cool || 169200), a]);
+        for (const [g, v] of Object.entries(L.current)) cur[g] = (cur[g] || 0) + n18(v);
+      }
+      r.forEach(x => { const v = dec(I.voter, "allocationChainAmounts", x); if (v) alloc += n18(v[0]); });
+      const now = Date.now() / 1000, ref = Math.max(stake, T.stake || 0), out = ref > 0 ? Math.max(0, 1 - alloc / ref) : 0;
+      const drop = S.liveTot && S.liveScan && T.base_tot && T.base_hi24 ? Math.max(0, 1 - (S.liveTot / S.liveScan) * (T.base_tot / T.base_hi24)) : 0;
+      const MOV = T.MOVING || 0.05, QUIET = T.QUIET || 1800, DROP = T.DROP || 0.08;
+      const big = clocks.filter(c => c[1] >= 0.05 * stake), later = clocks.filter(c => c[0] > now).sort((a, b) => a[0] - b[0]);
+      const state = out >= MOV || drop >= DROP ? "moving" : last && now - last < QUIET ? "just_moved" : big.some(c => c[0] <= now) ? "free" : "cooling";
+      let changed = false;
+      for (const g of S.D.gauges) {
+        if (!g.gauge || (g.chain && g.chain !== "base")) continue;
+        const m = state === "moving" && out >= MOV && g.tm ? Math.max(0, g.tm - (cur[g.gauge.toLowerCase()] || 0)) : 0, v = m >= 1000 ? Math.round(m) : null;
+        if ((g.miss || null) !== v) { if (v) g.miss = v; else delete g.miss; changed = true; }
+      }
+      const was = TEAM.st && TEAM.st.state;
+      TEAM.st = { state, out, stake: ref, alloc, unalloc: Math.max(0, ref - alloc), drop, last, clearAt: last ? last + QUIET : null,
+                  freeNow: clocks.filter(c => c[0] <= now).reduce((a, c) => a + c[1], 0), nextT: later.length ? later[0][0] : null,
+                  nextA: later.length ? later.filter(c => c[0] <= later[0][0] + 3600).reduce((a, c) => a + c[1], 0) : 0, firstBig: big.length ? Math.min(...big.map(c => c[0])) : null };
+      TEAM.at = Date.now(); TEAM.err = null;
+      if (!teamRed()) TEAM.ack = false;
+      if (was !== state) log(`Team check: ${state === "moving" ? `mid-move, ${mAero(TEAM.st.unalloc)} of ${mAero(ref)} sAERO unallocated` : state === "just_moved" ? "moved in the last 30 minutes" : state === "free" ? `placed; ${mAero(TEAM.st.freeNow)} can move at any time` : "placed and cannot move yet"}.`, teamRed() ? "warn" : undefined);
+      if (!quiet) { if (changed) replan(); render(); }
+    } catch (e) { TEAM.err = e.message || String(e); TEAM.at = Date.now(); log("Team check failed: " + TEAM.err, "warn"); if (!quiet) renderLocks(); }
+    TEAM.busy = null; return TEAM.st;
+  })();
+  return TEAM.busy;
+}
+// right before a signature: a read under 45 seconds old, then the rule
+async function teamGate() {
+  if (S.D && S.D.team && Date.now() - TEAM.at > 45000) { await teamRead(true); render(); }
+  if (teamHold()) throw new Error("the Aero team is mid-move, so pool sizes and this forecast are not reliable yet. Wait for the green team check, or tick \"Allocate anyway\" beside it");
+}
+function teamFlag() {
+  const T = S.D && S.D.team, st = TEAM.st; if (!T) return "";
+  if (!st) return TEAM.err ? `<div class="banner warn small"><b>⚠ Team check unavailable.</b> The Aero team's locks could not be read just now. Look at <a href="#crowd">When the crowd moves</a> before you allocate.</div>` : "";
+  const now = Date.now() / 1000, ack = `<label style="display:block;margin-top:6px"><input type="checkbox" id="teamAck" ${TEAM.ack ? "checked" : ""}> Allocate anyway (I know the forecast is not reliable right now)</label>`;
+  const more = ` <a href="docs.html#team">How this works</a>`;
+  if (st.state === "moving") return `<div class="banner bad"><b>⚠ Stop: the Aero team is mid-move.</b> ${st.out >= (T.MOVING || 0.05) ? `<b>${mAero(st.unalloc)}</b> of its ${mAero(st.stake)} sAERO is unallocated right now` : `Base's pools hold <b>${Math.round(st.drop * 100)}% less</b> sAERO than their 24-hour high`}. Pool sizes are not real until it lands, so the dollars above are not either. Pools the team is out of are priced as if it comes back. Wait for this to turn green.${more}${ack}</div>`;
+  if (st.state === "just_moved") return `<div class="banner bad"><b>⚠ Wait: the Aero team allocated ${Math.max(1, Math.round((now - st.last) / 60))} min ago.</b> It usually moves in two or more batches about 15 minutes apart, and the pool data needs a moment to catch up. Clear at about ${esc(clock(st.clearAt))} if nothing else moves.${more}${ack}</div>`;
+  if (st.state === "cooling") return `<div class="banner ok small"><b>✓ Team check: settled.</b> The Aero team (${mAero(st.stake)} sAERO) is fully placed, last moved ${esc(ago(st.last))}, and its big locks cannot move again before <b>${esc(dayClock(st.firstBig))}</b>.${more}</div>`;
+  return `<div class="banner warn small"><b>Team check: placed, but free to move.</b> ${mAero(st.freeNow)} of the Aero team's ${mAero(st.stake)} sAERO can move at any time${st.last ? ` (last move ${esc(ago(st.last))})` : ""}${st.nextT ? `; ${mAero(st.nextA)} more frees ${esc(dayClock(st.nextT))}` : ""}. If it moves after you allocate, your pools change size. Allocating right after it moves is the safer time.${more}</div>`;
+}
+function renderTeamTop() {
+  const el = $("teamtop"); if (!el) return;
+  if (!teamRed() || !S.locks.length) { el.classList.add("hidden"); return; }
+  el.innerHTML = TEAM.st.state === "moving" ? `<b>⚠ The Aero team is mid-move.</b> Don't allocate yet: pool sizes and the forecast below are not reliable until it lands. <a href="#locks">Details by the Allocate button</a>`
+    : `<b>⚠ The Aero team just moved.</b> Give it until about ${esc(clock(TEAM.st.clearAt))} before you allocate. <a href="#locks">Details by the Allocate button</a>`;
+  el.classList.remove("hidden");
+}
+
+/* ---------- forecast kept at signing, checked at claim (12/14/2026: "when I allocate, the snapshot of my prediction in
+   dollars and percent; when I claim, what was truly claimed"). At each signature the lock's share of the forecast is
+   saved in this browser (fp:fc:<lock>): dollars, low to high, APR, the setting and the pools. The claim panel shows it
+   beside what the lock has earned since (rank.json "unclaimed", read hourly, every network), per 47 hours and as an
+   APR, so the two compare like for like however long the window ran. A claim here, a claim made elsewhere (the waiting
+   amount drops) or a new allocation closes the window into "Past windows". A lock allocated from another device or
+   app has no saved forecast: it is rebuilt from data/forecast.json, the scanner's hourly per-pool forecast, for the
+   hour it allocated (Base pools, default calibration) and marked "rebuilt". ---------- */
+const FC_KEEP = 24, H47S = 169200;
+const fcGet = id => { try { const v = JSON.parse(store.get("fc:" + id, "null")); return v && typeof v === "object" ? { open: v.open || null, done: Array.isArray(v.done) ? v.done : [] } : { open: null, done: [] }; } catch (e) { return { open: null, done: [] }; } };
+const fcPut = (id, v) => store.set("fc:" + id, JSON.stringify({ open: v.open, done: v.done.slice(-FC_KEEP) }));
+const aprOf = (usd, aero, px, secs) => aero > 0 && px > 0 && secs > 0 ? usd / (aero * px) * (365 * 86400 / secs) * 100 : null;
+function fcSnap(L) {
+  try {
+    const pl = planFor(L); if (!pl || !S.plan || !S.D) return null;
+    const aero = lockAero(L), tot = totalAero(), own = pl !== S.plan && pl.expect_usd != null, k = own ? 1 : tot > 0 ? aero / tot : 1, src = own ? pl : S.plan;
+    const usd = src.expect_usd * k;
+    return { v: 1, id: L.id, at: Math.floor(Date.now() / 1000), aero, px: S.D.px, usd, lo: src.expect_low_usd * k, hi: src.expect_high_usd * k, apr: aprOf(usd, aero, S.D.px, H47S),
+             preset: PRESET_NAME[S.dial.preset] || "", baseOnly: !!S.dial.baseOnly, team: TEAM.st ? TEAM.st.state : null, forced: teamRed() && TEAM.ack,
+             legs: pl.legs.slice(0, 16).map(l => ({ n: String(l.label || "").slice(0, 40), pct: l.pct, usd: Math.round(l.expect_usd * (own ? 1 : k) * 100) / 100 })) };
+  } catch (e) { return null; }
+}
+const fcActual = o => (o.claimed || 0) + (o.seen || 0);
+const fcClose = (o, how) => ({ ...o, closed: Math.floor(Date.now() / 1000), how, actual: o.seen != null || o.claimed ? fcActual(o) : null });
+function fcSave(L, snap, hash) {
+  if (!snap) return;
+  const r = fcGet(L.id); if (r.open) r.done.push(fcClose(r.open, "new allocation"));
+  r.open = { ...snap, la: L.la || snap.at, tx: hash || null }; fcPut(L.id, r);
+  log(`#${L.id}: forecast saved for the claim page (${money(snap.usd)} over 47h, ${snap.apr != null ? snap.apr.toFixed(0) + "% APR" : "APR n/a"}).`);
+}
+const fcEarn = L => { const Rk = S.RK, i = Rk ? Rk.idOf.get(L.id) : null, e = i != null ? Rk.earn.get(i) : null; return e ? { usd: e.unclaimed, ts: Rk.ts } : null; };
+// keep each open window's "earned so far" current from the hourly read; a sharp drop = a claim made somewhere else
+function fcTrack(L) {
+  const r = fcGet(L.id), o = r.open; if (!o) return r;
+  if (L.la && Math.abs(L.la - o.la) > 600) { r.done.push(fcClose(o, "new allocation")); r.open = null; fcPut(L.id, r); return r; }
+  const e = fcEarn(L);
+  if (e && e.ts > o.la + 1800 && e.ts > (o.claimAt || 0) + 300 && e.ts !== o.seenAt) {
+    if (o.seen > 1 && e.usd < 0.5 * o.seen) o.claimed = (o.claimed || 0) + o.seen;
+    o.seen = e.usd; o.seenAt = e.ts; fcPut(L.id, r);
+  }
+  return r;
+}
+function fcClaimed(ls) {
+  for (const L of ls) { const r = fcTrack(L), o = r.open; if (!o) continue;
+    const e = fcEarn(L); o.claimed = (o.claimed || 0) + (e && e.ts > o.la ? e.usd : o.seen || 0); o.seen = 0; o.claimAt = Math.floor(Date.now() / 1000); o.claims = (o.claims || 0) + 1; fcPut(L.id, r); }
+  fcRender();
+}
+// no saved forecast on this device: rebuild it from the scanner's hourly per-pool table for the hour the lock allocated
+const FCD = { d: null, busy: false, tried: false };
+function fcLoadTable() { if (FCD.busy || FCD.tried) return; FCD.busy = true; dataJson("forecast.json", Math.floor(Date.now() / 600000)).then(d => { FCD.d = plainData(d, "forecast.json"); }).catch(() => {}).finally(() => { FCD.busy = false; FCD.tried = true; fcRender(); }); }
+// was this moment inside one of the Aero team's moves (the scanner's list, about 10 days back)?
+function inTeamMove(t) { const mv = ((S.D || {}).team || {}).moves || []; return !!t && mv.some(m => t >= m[0] && t <= (m[1] || Date.now() / 1000)); }
+function fcRebuild(L) {
+  const d = FCD.d; if (!d || !Array.isArray(d.hours) || !L.la || !S.D) return null;
+  let h = null; for (const x of d.hours) if (Array.isArray(x) && x[0] <= L.la + 900 && x[0] >= L.la - 3 * 3600 && (!h || x[0] > h[0])) h = x;
+  if (!h) return null;
+  const gid = new Map(S.D.gauges.filter(g => g.gauge && (!g.chain || g.chain === "base")).map(g => [g.gauge.toLowerCase(), String(g.gid)]));
+  let raw = 0, aero = 0;
+  for (const [g, v] of Object.entries(L.current || {})) { const p = h[1][gid.get(g)], x = n18(v); aero += x; if (Array.isArray(p) && p[0] > 0 && p[1] >= 0) raw += p[0] * x / (p[1] + x); }
+  if (!(raw > 0 && aero > 0)) return null;
+  const m = S.BT && S.BT.calmodel && (S.BT.calmodel.presets || {}).balanced, per = raw / aero * 1000, f = m ? Math.max(0.2, Math.min(1, (m[1] + m[2] * (per - m[0])) / per)) : 1;
+  const px = typeof h[2] === "number" && h[2] > 0 ? h[2] : S.D.px, usd = raw * f;
+  return { v: 1, id: L.id, la: L.la, at: h[0], aero: lockAero(L), px, usd, apr: aprOf(usd, lockAero(L), px, H47S), rebuilt: true, forced: inTeamMove(L.la), partial: !!(L.elsewhere && L.elsewhere.length) };
+}
+function fcRender() {
+  const el = $("fcOut"); if (!el) return;
+  if (!viewer() || !S.locks.length || !S.D) { el.innerHTML = ""; return; }
+  const now = Date.now() / 1000, pctTxt = x => x == null ? "-" : x.toFixed(0) + "%";
+  const T = { p: 0, a47: 0, a: 0, aero: 0, n: 0 }; let need = false, rebuilt = false, past = [];
+  const rows = S.locks.map(L => {
+    const r = fcTrack(L); past = past.concat(r.done.map(d => ({ ...d, id: L.id })));
+    let o = r.open; if (!o) { o = fcRebuild(L); if (!o && !FCD.tried) need = true; if (o) rebuilt = true; }
+    const e = fcEarn(L), secs = L.la ? now - L.la : null;
+    const got = o && !o.rebuilt ? (o.seen != null || o.claimed ? fcActual(o) : null) : e && L.la && e.ts > L.la + 1800 ? e.usd : null;
+    const span = L.la ? ((o && o.seenAt) || (e && e.ts) || now) - L.la : null;
+    const g47 = got != null && span > 6 * 3600 ? got * H47S / span : null, aprA = got != null && span > 6 * 3600 ? aprOf(got, lockAero(L), S.D.px, span) : null;
+    if (o && g47 != null) { T.p += o.usd; T.a47 += g47; T.a += got; T.aero += lockAero(L); T.n++; }
+    const diff = o && g47 != null && o.usd > 0 ? (g47 / o.usd - 1) * 100 : null;
+    return `<tr><td>#${L.id}<br><small class="mut2">${L.la ? esc(fmtTs(L.la)) : "not allocated"}</small></td>
+      <td class="num">${o ? `${money(o.usd)}<br><small class="mut2">${pctTxt(o.apr)} APR${o.rebuilt ? " · rebuilt" : ""}${o.forced ? " · team mid-move" : ""}</small>` : `<span class="mut2">none saved</span>`}</td>
+      <td class="num">${got != null ? `${money(got)}<br><small class="mut2">in ${Math.round(span / 3600)}h${o && o.claims ? " · claimed" : ""}</small>` : `<span class="mut2">not read yet</span>`}</td>
+      <td class="num">${g47 != null ? `${money(g47)}<br><small class="mut2">${pctTxt(aprA)} APR</small>` : "-"}</td>
+      <td class="num">${diff != null ? `<span class="${diff >= -10 ? "ok" : "warn"}">${diff >= 0 ? "+" : ""}${diff.toFixed(0)}%</span>` : "-"}</td></tr>`;
+  }).join("");
+  if (need) fcLoadTable();
+  const tot = T.n > 1 ? `<tr style="font-weight:600"><td>All</td><td class="num">${money(T.p)}<br><small class="mut2" style="font-weight:400">${pctTxt(aprOf(T.p, T.aero, S.D.px, H47S))} APR</small></td><td class="num">${money(T.a)}</td><td class="num">${money(T.a47)}<br><small class="mut2" style="font-weight:400">${pctTxt(aprOf(T.a47, T.aero, S.D.px, H47S))} APR</small></td><td class="num">${T.p > 0 ? `${T.a47 >= T.p ? "+" : ""}${((T.a47 / T.p - 1) * 100).toFixed(0)}%` : "-"}</td></tr>` : "";
+  past.sort((a, b) => (b.closed || 0) - (a.closed || 0));
+  const pastRows = past.slice(0, 12).map(d => { const span = (d.seenAt || d.closed || d.la) - d.la, a47 = d.actual != null && span > 6 * 3600 ? d.actual * H47S / span : null, diff = a47 != null && d.usd > 0 ? (a47 / d.usd - 1) * 100 : null;
+    return `<tr><td>#${d.id}<br><small class="mut2">${esc(fmtTs(d.la))}</small></td><td class="num">${money(d.usd)}<br><small class="mut2">${pctTxt(d.apr)} APR</small></td><td class="num">${d.actual != null ? `${money(d.actual)}<br><small class="mut2">in ${Math.round(span / 3600)}h</small>` : `<span class="mut2">not read</span>`}</td><td class="num">${a47 != null ? `${money(a47)}<br><small class="mut2">${pctTxt(aprOf(d.actual, d.aero, d.px, span))} APR</small>` : "-"}</td><td class="num">${diff != null ? `<span class="${diff >= -10 ? "ok" : "warn"}">${diff >= 0 ? "+" : ""}${diff.toFixed(0)}%</span>` : "-"}</td></tr>`; }).join("");
+  const head = `<tr><th>Lock</th><th class="num">Forecast · 47h</th><th class="num">Earned so far</th><th class="num">Pace · 47h</th><th class="num">vs forecast</th></tr>`;
+  el.innerHTML = `<h3 class="sub" style="margin-top:0">This window: forecast vs earned</h3><div class="tw"><table>${head}${rows}${tot}</table></div>`
+    + (pastRows ? `<h3 class="sub" style="margin-top:12px">Past windows on this device</h3><div class="tw"><table>${head.replace("Earned so far", "Claimed")}${pastRows}</table></div>` : "")
+    + `<p class="small mut2" style="margin:8px 0 12px">Forecast = what this page showed when you signed the allocation here (saved in this browser).${rebuilt ? ` "Rebuilt" = no forecast was saved on this device, so it is worked out from the scanner's pool forecast for the hour the lock allocated (Base pools only).` : ""} Earned so far = what the last hourly read saw waiting for the lock on every network, so it assumes you claimed when you allocated. Pace scales that to 47 hours so it compares with the forecast. <a href="docs.html#forecast">More</a></p>`;
+}
 
 // ---------- dry run (eth_simulateV1 from the lock owner's address; nothing is signed or sent) ----------
 function buildCall(L) {
@@ -1183,9 +1373,11 @@ async function send(L) {
   try {
     if (!S.account || !S.provider) throw new Error("connect the wallet first");
     if (!owns(L)) throw new Error("this lock is not owned by the connected wallet");
+    await teamGate();                                             // the Aero team mid-move = stop (12/14/2026)
     if (!L.dry || !L.dry.ok) throw new Error("dry run first");
     if (!planFor(L) || planFor(L).placed !== 100) throw new Error("the split does not place 100%");
     const call = buildCall(L);                                    // rebuild from the plan
+    const snap = fcSnap(L);                                       // the forecast as shown, kept for the claim page
     if (call.data !== L.dry.data) throw new Error("the plan changed since the dry run; dry-run again");
     await ensureChain();
     const [fresh] = await readLocks([L.id]);                      // live re-check: owner, window, booked
@@ -1204,6 +1396,7 @@ async function send(L) {
     if (rc.status !== "0x1") { L.sent = null; L.dry = null; throw new Error(`transaction ${hash.slice(0, 12)}… reverted on chain`); }
     log(`#${L.id} confirmed in block ${parseInt(rc.blockNumber, 16)}`, "ok");
     const [after] = await readLocks([L.id]); Object.assign(L, after);
+    fcSave(L, snap, hash);
     const tot = Number(ethers.formatUnits(L.staked, 18)) || 1, leg = Object.fromEntries(planFor(L).legs.map(l => [l.gauge.toLowerCase(), l]));
     const chips = Object.entries(L.current).map(([g2, v]) => `<span class="chip"><span class="pdot" style="--c:${typeColor((leg[g2] || {}).type)}"></span>${esc((leg[g2] || {}).label || short(g2))} <b class="num">${(100 * Number(ethers.formatUnits(v, 18)) / tot).toFixed(0)}%</b></span>`).join("");
     L.status = `<div class="banner ok"><div class="big">Allocated ✓</div><span class="small">Block ${parseInt(rc.blockNumber, 16).toLocaleString()} · <a href="https://basescan.org/tx/${hash}" target="_blank" rel="noopener noreferrer">view on Basescan</a> · next change <b>${esc(fmtTs(L.next))}</b></span><div class="chips">${chips}</div>${tipLine()}</div>`;
@@ -1211,7 +1404,7 @@ async function send(L) {
   } catch (e) { log("Stopped: " + (e.message || e), "bad"); L.status = `<div class="banner bad">Stopped: ${esc(e.message || e)}</div>`; }
   render();
 }
-async function sendAll() { for (const L of S.locks) if (canSend(L)) await send(L); }
+async function sendAll() { for (const L of S.locks) if (canSend(L) && !teamHold()) await send(L); }
 
 /* ---------- other networks (Stage 2, 11/6/2026): allocate-x.js plans the steps, rehearses BOTH halves (the Base call,
    then the exact Hyperlane message replayed on the other network) and guards every call. Each step is still ONE
@@ -1323,8 +1516,10 @@ async function sendX(L) {
   try {
     if (!S.account || !S.provider) throw new Error("connect the wallet first");
     if (!owns(L)) throw new Error("this lock is not owned by the connected wallet");
+    if (!L.xDone) await teamGate();                                // first step only: later steps finish a move already begun
     const shown = xNext(L);
     if (!L.dry || !L.dry.ok || !shown || !shown.ok) throw new Error("dry run first");
+    const snap = L.xDone ? null : fcSnap(L);
     await ensureChain();
     // live re-check: owner, both clocks, what every network holds; then the whole rehearsal again with fresh fees
     const [fresh] = await readLocks([L.id]); Object.assign(L, fresh); await readLeaf([L]);
@@ -1351,6 +1546,7 @@ async function sendX(L) {
     const rc = await waitReceipt(hash);
     if (rc.status !== "0x1") { store.set("xsent:" + L.id, "null"); throw new Error(`transaction ${hash.slice(0, 12)}… reverted on chain (nothing moved; the fee came back)`); }
     log(`#${L.id} step ${done + 1} confirmed in Base block ${parseInt(rc.blockNumber, 16)}`, "ok");
+    if (snap) fcSave({ ...L, la: now }, snap, hash);
     L.xDone = done + 1; L.xLastSent = Date.now();
     L.xBusy = false;
     xWatch(L);
@@ -1889,7 +2085,7 @@ async function clScan() {
 }
 function clRender() {
   const out = $("clOut"), sign = $("clSign");
-  cpRender();
+  cpRender(); fcRender();
   if (!viewer() || !S.locks.length) { out.innerHTML = ""; sign.style.display = "none"; $("clk").textContent = viewer() ? "no locks" : "paste or connect to check"; return; }
   if (!CL.sc) { out.innerHTML = ""; sign.style.display = "none"; $("clk").textContent = "open to check"; return; }
   if (!CL.calls.length) { out.innerHTML = `<div class="banner small">Nothing to claim on Base right now.</div>`; sign.style.display = "none"; $("clk").textContent = "nothing to claim"; return; }
@@ -1970,6 +2166,7 @@ async function clSend() {
     out.innerHTML = `<div class="banner">Waiting for your signature… check: To the Aero Voter, 0 ETH, tokens coming in.</div>`;
     const txs = await sendGuarded(CL.calls.map(c => c.call), (i, n) => { out.innerHTML = `<div class="banner">Signature ${i + 1} of ${n}: claim for #${CL.calls[i].L.id}. To the Aero Voter, 0 ETH.</div>`; });
     log(`Claimed for ${CL.calls.length} lock${CL.calls.length === 1 ? "" : "s"}.`, "ok");
+    fcClaimed(CL.calls.map(c => c.L));
     out.innerHTML = `<div class="banner ok"><div class="big">Claimed ✓</div><span class="small">${txLinks(txs)} · the rewards are in your wallet: sweep them to USDC below, or keep the AERO and compound it</span>${tipLine()}</div>`;
     CL.sc = null; CL.calls = []; CL.dry = null; clRender(); cpRead().catch(() => {});
     if ($("sweep").open) swScan().catch(() => {});
@@ -2074,6 +2271,7 @@ async function lookup(raw) {
     await readLeaf(S.locks).catch(e => log("Other-network allocations unavailable: " + e.message, "warn"));
     for (const L of S.locks) { const h = txh(store.get("sent:" + L.id)); if (h && L.la && Date.now() / 1000 - L.la < 600) L.sent = h; }
     S.live = S.locks.length ? await readLive().catch(e => { log("Live pool sizes unavailable, using the last scan: " + e.message, "warn"); return null; }) : null;
+    if (S.locks.length) await teamRead(true);                     // before the first plan: its add-back changes pool sizes
     replan();
     if (S.plan) log(`Plan (${PRESET_NAME[S.dial.preset]}): ${S.plan.legs.length} pool${S.plan.legs.length === 1 ? "" : "s"}, ~${money(S.plan.expect_usd)} this window.`);
     await loadRank();
@@ -2086,6 +2284,8 @@ async function lookup(raw) {
 }
 $("find").addEventListener("submit", e => { e.preventDefault(); lookup($("addr").value); });
 setInterval(() => { if (!document.hidden && S.locks.length) { renderHero(); renderLocks(); } }, 30000);
+// the team check stays live while the page is open: every 2 minutes, every 30 seconds while it reads red
+setInterval(() => { if (!document.hidden && S.locks.length && S.D && S.D.team && Date.now() - TEAM.at > (teamRed() ? 30000 : 120000)) teamRead(); }, 15000);
 // a page left open keeps the warning current: the countdown every minute, fresh crowd data every 15
 let crowdAt = Date.now();
 setInterval(() => {

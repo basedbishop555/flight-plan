@@ -155,14 +155,17 @@
       if (o.exclude && o.exclude.has(g.gid)) continue;
       if (x && !o.all) continue;            // v4 (11/6/2026): every pool is exported; x = why our rules skip it (see below)
       const la = live && g.gauge ? live[g.gauge.toLowerCase()] : undefined;
-      const now = la != null && la > 0 ? la : g.alloc, alloc = refilled(C, now, g.hi24);
+      // team add-back (12/14/2026, the scanner's team.py): g.miss = sAERO the Aero team has taken out of this pool and
+      // not placed yet (the page re-reads it live on Base). It is priced as back in full: on 12/14 the team emptied
+      // its locks and was back in the same pools two hours later. Ahead of the partial-refill rule, never below it.
+      const now = la != null && la > 0 ? la : g.alloc, back = g.miss > 0 ? g.miss : 0, ref = refilled(C, now, g.hi24), alloc = back ? Math.max(ref, now + back) : ref;
       const fd = feeDay(D, g, o);
       const fee_w = fd.fee * hf * (1 - (g.synth || 0) / 2 * (1 - C.SYNTH_HAIRCUT));
       const inc_w = incW * o.streams;
       if (!o.all && fee_w + inc_w < C.MIN_WINDOW_USD) continue;
       const type = g.stock ? "tokenized-stock" : inc_w > fee_w ? "stream-led" : alloc >= C.DEEP ? "deep fee" : "thin-token";
       out.push({ gid: g.gid, gauge: g.gauge, name: g.name, pool: g.pool, kind: g.kind, cut: g.cut, rank48: g.rank48,
-                 fading: fd.fading, fee_day: fd.fee, streams: g.streams, alloc, allocNow: now, hi24: g.hi24 || null, drained: alloc !== now, scanAlloc: g.alloc,
+                 fading: fd.fading, fee_day: fd.fee, streams: g.streams, alloc, allocNow: now, hi24: g.hi24 || null, drained: alloc !== now, teamBack: back || null, scanAlloc: g.alloc,
                  fee_w, inc_w, type, fee_led: fee_w >= inc_w, chain: g.chain || "base", chain_name: g.chain_name || "Base",
                  cost: g.cost || 0, age_h: g.age_h == null ? null : g.age_h, x: x || 0, pick: g.pick !== 0 });
     }
