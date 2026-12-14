@@ -119,6 +119,8 @@ function checkPlanData(d) {
   if (M.factoryRegistry && String(d.factory_registry).toLowerCase() !== String(M.factoryRegistry).toLowerCase()) bad("registry address");
   for (const k of ["STEP", "MAX_PCT", "MIN_POOLS", "MAX_POOLS", "SLICE_MAX", "SMALL_POOL", "H47"]) if (!num(d.consts[k]) || !(d.consts[k] > 0)) bad("consts." + k);
   if (d.consts.SLICE_MAX > 0.25 || d.consts.H47 !== 169200) bad("consts range");
+  if (d.consts.REFILL_K != null && !(num(d.consts.REFILL_K) && d.consts.REFILL_K >= 0 && d.consts.REFILL_K <= 1)) bad("consts.REFILL_K");
+  if (d.consts.DRAIN != null && !(num(d.consts.DRAIN) && d.consts.DRAIN > 0 && d.consts.DRAIN < 1)) bad("consts.DRAIN");
   const seen = new Set();
   for (const g of d.gauges) {
     if (!g || typeof g !== "object") bad("gauge row");
@@ -126,6 +128,7 @@ function checkPlanData(d) {
     if (g.pool && !ADDR_RE.test(g.pool)) bad("pool address");
     if (g.chain != null && !CHAINS_OK.has(g.chain)) bad("network " + String(g.chain).slice(0, 20));
     if (typeof g.name !== "string" || g.name.length > 120 || !num(g.alloc) || g.alloc < 0) bad("gauge fields");
+    if (g.hi24 != null && !(num(g.hi24) && g.hi24 >= 0)) bad("gauge 24h high");
     if (g.gauge) { const k = (g.chain || "base") + ":" + g.gauge.toLowerCase(); if (seen.has(k)) bad("a pool listed twice"); seen.add(k); }
   }
   for (const rows of d.rows) { if (!Array.isArray(rows)) bad("rows"); for (const r of rows) if (!Array.isArray(r) || !(r[0] >= 0 && r[0] < d.gauges.length) || !num(r[1]) || !num(r[2])) bad("row"); }
@@ -670,7 +673,7 @@ function poolRow(l) {
   const r = l.row, col = typeColor(r.type);
   const nc = l.cost != null ? l.cost : r.cost, where = r.chain && r.chain !== "base" ? `${r.chain_name}${nc ? ` · after ${money(nc)} network costs` : ""}` : "";
   const jr = jpnRank(r.gauge);
-  const tags = [where, TYPE_NAME[r.type] || r.type, jr ? "JPN #" + jr : "", l.ext && !l.ext.priced ? "not priced by our model" : "", r.fee_led ? "fee-led" : "", r.rank48 && r.rank48 <= 5 ? "crowded" : "", r.fading ? "fading" : "", l.small ? "small pool" : ""].filter(Boolean).join(" · ");
+  const tags = [where, TYPE_NAME[r.type] || r.type, jr ? "JPN #" + jr : "", l.ext && !l.ext.priced ? "not priced by our model" : "", r.fee_led ? "fee-led" : "", r.rank48 && r.rank48 <= 5 ? "crowded" : "", r.fading ? "fading" : "", r.drained ? "drained" : "", l.small ? "small pool" : ""].filter(Boolean).join(" · ");
   const apr = l.aero && S.D.px ? l.expect_usd / (l.aero * S.D.px) * (365 * 24 / 47) * 100 : null;
   const st = (r.streams || [])[0];
   return `<details class="pool"><summary><span class="pdot" style="--c:${col}"></span><span class="pname">${esc(r.name)}<small>${esc(tags)}</small><span class="pbar"><i style="--c:${col};width:${Math.min(100, l.pct * 4)}%"></i></span></span><span class="ppct num">${l.pct}<small>%</small><em>${fmtA(l.aero)} AERO</em></span><span class="chev">▶</span></summary>
@@ -679,8 +682,8 @@ function poolRow(l) {
       <div class="tile"><div class="k">APR</div><div class="v num">${apr != null ? apr.toFixed(0) + "%" : "-"}</div></div>
       <div class="tile"><div class="k">Fees · day</div><div class="v num">${money(r.fee_day)} <small>to allocators</small></div></div>
       <div class="tile"><div class="k">Incentives · 47h</div><div class="v num">${money(r.inc_w)}${st ? ` <small>${esc(st.tok)} to ${esc(fmtTs(st.end))}</small>` : ""}</div></div>
-      <div class="tile"><div class="k">Allocated to it ${r.chain && r.chain !== "base" ? (r.age_h != null ? r.age_h + "h ago" : "at the scan") : "now"}</div><div class="v num">${r.alloc ? (r.alloc / 1e6).toFixed(2) + "M" : "-"} <small>${l.slice != null ? `you'd be ${(l.slice * 100).toFixed(1)}%` : "not on this hour's scan"}</small></div></div>
-    </div>
+      <div class="tile"><div class="k">Allocated to it ${r.chain && r.chain !== "base" ? (r.age_h != null ? r.age_h + "h ago" : "at the scan") : "now"}</div><div class="v num">${(r.allocNow != null ? r.allocNow : r.alloc) ? ((r.allocNow != null ? r.allocNow : r.alloc) / 1e6).toFixed(2) + "M" : "-"} <small>${l.slice != null ? `you'd be ${(l.slice * 100).toFixed(1)}%` : "not on this hour's scan"}</small></div></div>
+    </div>${r.drained ? `<div class="banner warn small" style="margin:8px 0 0"><b>Drained:</b> it held ${(r.hi24 / 1e6).toFixed(2)}M in the last 24 hours and ${(r.allocNow / 1e6).toFixed(2)}M now. It's priced at ${(r.alloc / 1e6).toFixed(2)}M, as if ${Math.round((S.D.consts.REFILL_K || 0) * 100)}% of what left comes back over the window (what past drains did). If it stays this empty you'd earn more; if the crowd piles in, less. <a href="docs.html#drained">How</a></div>` : ""}
     <div class="addr">pool <code data-copy="${esc(r.pool)}">${esc(r.pool)}</code></div>
     <div class="addr">gauge <code data-copy="${esc(r.gauge)}">${esc(r.gauge)}</code></div></div></details>`;
 }
