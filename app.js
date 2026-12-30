@@ -301,17 +301,17 @@ function gridKey(A, d) {
   const near = (xs, v) => xs.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
   return [near(A.m, d.memory), d.trust ? 1 : 0, near(A.c, d.caution), near(A.s, d.streams), d.n === 1 ? "1" : "a"].join(",");
 }
-function calModel() {
+function calModel(pl) {     // pl = the plan being priced: the every-network measurement applies only when it really uses another network (12/30/2026)
   const B = S.BT, M = B && B.calmodel; if (!M || !S.dial) return null;
   const p = S.dial.preset;
   if (S.dial.src) return (M.presets || {}).balanced || null;     // pure presets are priced by our default model
-  if (p !== "custom" && M.presets && !S.dial.baseOnly && (p === "balanced" || p === "steady") && M.presets[p + "_x"]) return M.presets[p + "_x"];   // Base only off: its own measurement
+  if (p !== "custom" && M.presets && !S.dial.baseOnly && pl && pl.nets && pl.nets.length && (p === "balanced" || p === "steady") && M.presets[p + "_x"]) return M.presets[p + "_x"];   // Base only off: its own measurement
   if (p !== "custom" && M.presets && M.presets[p]) return M.presets[p];
   if (M.grid && B.calgrid && B.calgrid.axes) { const m = M.grid[gridKey(B.calgrid.axes, S.dial)]; if (m) return m; }
   return (M.presets || {}).balanced || null;
 }
 function calib(pl) {
-  const m = calModel(); if (!pl || !m || !pl.legs.length) return pl;
+  const m = calModel(pl); if (!pl || !m || !pl.legs.length) return pl;
   const [fm, rm, b] = m;
   const aero = pl.legs.reduce((a, l) => a + l.aero, 0), gross = pl.legs.reduce((a, l) => a + l.expect_usd + (l.cost || 0), 0);
   if (!(aero > 0 && gross > 0)) return pl;
@@ -1095,7 +1095,7 @@ function renderTested() {
   const N = (B.networks || {})[S.btSize] || {};
   const nets = Object.entries(N).filter(([, v]) => v && v.n).map(([c, v]) => `${BT_NET[c] || c} ${Math.round(v.share * 100)}%`).join(" · ");
   const thin = Object.entries(B.cadence || {}).filter(([, h]) => h && h > 6).map(([c]) => BT_NET[c] || c);
-  const M = B.calmodel || {}, P0 = M.presets || {}, typ = m => m ? "$" + m[1].toFixed(2) : "-", cm = calModel();
+  const M = B.calmodel || {}, P0 = M.presets || {}, typ = m => m ? "$" + m[1].toFixed(2) : "-", cm = calModel(S.plan);
   el.innerHTML = `<h2>How each strategy did <span>${Number(B.n_starts)} past starts · about ${B.independent_windows.toFixed(1)} separate windows</span></h2><div class="body">
     <div class="seg" id="btsize">${BT_SIZES.filter(x => B.rows[x[0]]).map(([k, t]) => `<button type="button" data-s="${k}" class="${S.btSize === k ? "on" : ""}">${t} AERO</button>`).join("")}</div>
     <p class="small mut" style="margin:0 0 8px">Each strategy planned with only what was known at the time, every 3 hours from ${esc(new Date(B.first * 1000).toLocaleDateString([], { month: "short", day: "numeric" }))} to ${esc(new Date(B.last * 1000).toLocaleDateString([], { month: "short", day: "numeric" }))}, then paid from what the pools really paid over the next 47 hours (real pile-ons in). Dollars per 1,000 AERO per window.</p>
